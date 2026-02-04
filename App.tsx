@@ -11,25 +11,11 @@ import {
   Package, 
   Wallet, 
   ClipboardCheck, 
-  Plus, 
-  PlusCircle,
-  Layers,
-  X,
-  Home,
-  Database,
-  Briefcase,
-  RefreshCw,
-  Loader2,
-  Leaf,
-  CheckCircle2,
-  Github,
-  Terminal,
-  Code2,
-  HardDrive,
-  Info,
-  ArrowRightLeft,
-  ShieldCheck,
-  ShieldAlert
+  X, 
+  Briefcase, 
+  Leaf, 
+  Bell,
+  CheckCircle2
 } from 'lucide-react';
 import Dashboard from './components/Dashboard';
 import Bookings from './components/Bookings';
@@ -41,8 +27,7 @@ import Financials from './components/Financials';
 import CheckInCounter from './components/CheckInCounter';
 import Onboarding from './components/Onboarding';
 import Auth from './components/Auth';
-import MasterAdmin from './components/MasterAdmin';
-import { Booking, Transaction, Guest, StaffLog, PropertyConfig, TransactionType, InventoryItem, User, StayPackage } from './types';
+import { Booking, Transaction, Guest, StaffLog, PropertyConfig, InventoryItem, User, StayPackage } from './types';
 import { MOCK_INVENTORY } from './constants';
 import { cloudSync } from './services/cloudService';
 
@@ -57,8 +42,7 @@ enum View {
   STAFF_PORTAL = 'Staff Portal'
 }
 
-const STORAGE_KEY_SESSION = 'hf_session_v19';
-const STORAGE_KEY_STATE = 'hf_state_v19';
+const STORAGE_KEY_SESSION = 'hf_session_v22';
 
 const DEFAULT_PACKAGES: StayPackage[] = [
   { id: 'p1', title: 'Basic Stay', desc: 'Standard room access.', iconType: 'home' },
@@ -82,15 +66,9 @@ const SidebarItem = ({ icon: Icon, label, active, onClick, disabled = false }: {
 
 const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [isAdminView, setIsAdminView] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [userPassword, setUserPassword] = useState<string | null>(null);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [lastSyncedAt, setLastSyncedAt] = useState<number>(0);
-  const [showSyncSuccess, setShowSyncSuccess] = useState(false);
-  const [isSyncCenterOpen, setIsSyncCenterOpen] = useState(false);
-  const [syncCenterTab, setSyncCenterTab] = useState<'data' | 'code'>('data');
   const [properties, setProperties] = useState<PropertyConfig[]>([]);
   const [activePropertyId, setActivePropertyId] = useState<string | 'all'>('all');
   const [currentView, setCurrentView] = useState<View>(View.DASHBOARD);
@@ -110,16 +88,11 @@ const App: React.FC = () => {
       if (savedSession) {
         try {
           const { email, password } = JSON.parse(savedSession);
-          setUserEmail(email);
-          setUserPassword(password);
-
-          const remoteData = await cloudSync.pull(email, password);
+          const remoteData = await cloudSync.login(email, password);
           if (remoteData?.currentUser) {
+            setUserEmail(email);
+            setUserPassword(password);
             rehydrateState(remoteData);
-            setLastSyncedAt(remoteData.lastSyncedAt || Date.now());
-          } else {
-            const localCache = localStorage.getItem(STORAGE_KEY_STATE);
-            if (localCache) rehydrateState(JSON.parse(localCache));
           }
         } catch (e) {
           console.error("Bootstrap Error:", e);
@@ -143,60 +116,28 @@ const App: React.FC = () => {
     if (data.stayPackages) setStayPackages(data.stayPackages);
   };
 
-  const handleManualSync = async () => {
-    if (!userEmail || !userPassword || !currentUser || isSyncing) return;
-    setIsSyncing(true);
-    const now = Date.now();
-    const stateToPersist = {
-      currentUser, properties, activePropertyId, allBookings, 
-      allTransactions, allGuests, allStaffLogs, allInventory, stayPackages,
-      lastSyncedAt: now
-    };
-    const success = await cloudSync.push(userEmail, userPassword, stateToPersist);
-    setIsSyncing(false);
-    if (success) {
-      setLastSyncedAt(now);
-      setShowSyncSuccess(true);
-      setTimeout(() => setShowSyncSuccess(false), 3000);
-    }
-  };
-
   const handleLogin = (user: User, email: string, password: string, remoteData: any | null) => {
     setUserEmail(email);
     setUserPassword(password);
     setCurrentUser(user);
     localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify({ email, password }));
-    
-    // Check for Master Admin Credential
-    if (email.toLowerCase() === 'admin@hostflow.com') {
-      setIsAdminView(true);
-    }
-
     if (remoteData) {
       rehydrateState(remoteData);
-      setLastSyncedAt(remoteData.lastSyncedAt || Date.now());
-      localStorage.setItem(STORAGE_KEY_STATE, JSON.stringify(remoteData));
     }
   };
 
   useEffect(() => { 
-    if (userEmail && userPassword && currentUser && !isInitialLoading) {
-      const stateToPersist = {
-        currentUser, properties, activePropertyId, allBookings, 
-        allTransactions, allGuests, allStaffLogs, allInventory, stayPackages,
-        lastSyncedAt: Date.now()
-      };
-      localStorage.setItem(STORAGE_KEY_STATE, JSON.stringify(stateToPersist));
-
+    if (userEmail && currentUser && !isInitialLoading) {
       if (syncTimeoutRef.current) window.clearTimeout(syncTimeoutRef.current);
       syncTimeoutRef.current = window.setTimeout(async () => {
-        setIsSyncing(true);
-        const success = await cloudSync.push(userEmail, userPassword, stateToPersist);
-        setIsSyncing(false);
-        if (success) setLastSyncedAt(Date.now());
-      }, 5000); 
+        const stateToPersist = {
+          currentUser, properties, activePropertyId, allBookings, 
+          allTransactions, allGuests, allStaffLogs, allInventory, stayPackages
+        };
+        await cloudSync.saveData(userEmail, stateToPersist);
+      }, 3000);
     }
-  }, [properties, activePropertyId, allBookings, allTransactions, allGuests, allStaffLogs, allInventory, userEmail, userPassword, currentUser, stayPackages, isInitialLoading]);
+  }, [properties, activePropertyId, allBookings, allTransactions, allGuests, allStaffLogs, allInventory, stayPackages, userEmail, currentUser, isInitialLoading]);
 
   const handleAddTransaction = (newTrans: Transaction) => {
     const propertyId = activePropertyId === 'all' ? (properties[0]?.id || 'prop-1') : activePropertyId;
@@ -219,9 +160,8 @@ const App: React.FC = () => {
   };
 
   const handleLogout = () => { 
-    if (window.confirm("Sign out? Data is safe in the Cloud Vault.")) { 
+    if (window.confirm("Are you sure you want to log out?")) { 
       localStorage.removeItem(STORAGE_KEY_SESSION);
-      localStorage.removeItem(STORAGE_KEY_STATE);
       window.location.reload();
     } 
   };
@@ -252,81 +192,19 @@ const App: React.FC = () => {
     return (
       <div className="min-h-screen bg-white flex flex-col items-center justify-center gap-6">
         <div className="w-16 h-16 bg-emerald-600 rounded-2xl flex items-center justify-center text-white shadow-xl animate-bounce"><Leaf className="w-8 h-8" /></div>
-        <p className="text-emerald-600 font-black text-[10px] uppercase tracking-[0.4em] animate-pulse">Syncing Cloud Node...</p>
+        <p className="text-emerald-600 font-black text-[10px] uppercase tracking-[0.4em] animate-pulse">Initializing Portal...</p>
       </div>
     );
   }
 
   if (!currentUser) return <Auth onLogin={handleLogin} />;
   
-  if (isAdminView) return <MasterAdmin onExit={() => setIsAdminView(false)} />;
-
   if (properties.length === 0) {
     return <Onboarding onComplete={(config) => setProperties([config])} defaultManager={{ name: currentUser.name, email: currentUser.email, phone: currentUser.phone }} />;
   }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row overflow-hidden font-inter text-slate-900">
-      {showSyncSuccess && (
-        <div className="fixed top-8 left-1/2 -translate-x-1/2 z-[200] animate-in slide-in-from-top-6 duration-500">
-           <div className="bg-emerald-600 text-white px-8 py-4 rounded-[2rem] shadow-2xl flex items-center gap-4 border border-emerald-400">
-              <div className="bg-white/20 p-2 rounded-full"><CheckCircle2 className="w-5 h-5 text-white" /></div>
-              <span className="text-xs font-black uppercase tracking-widest">Live Cloud Synchronization Verified</span>
-           </div>
-        </div>
-      )}
-
-      {isSyncCenterOpen && (
-        <div className="fixed inset-0 z-[300] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in">
-          <div className="bg-white w-full max-w-2xl rounded-[3.5rem] shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-100">
-             <div className="p-12 border-b border-slate-50 flex items-center justify-between">
-                <div className="flex items-center gap-4">
-                  <div className="w-14 h-14 bg-emerald-600 rounded-2xl flex items-center justify-center text-white shadow-xl"><ArrowRightLeft className="w-7 h-7" /></div>
-                  <div>
-                    <h2 className="text-2xl font-black text-slate-900 tracking-tight uppercase">Vault Console</h2>
-                    <p className="text-[10px] text-emerald-600 font-black tracking-widest uppercase mt-1">Status: Operational</p>
-                  </div>
-                </div>
-                <button onClick={() => setIsSyncCenterOpen(false)} className="p-2 hover:bg-slate-50 rounded-full text-slate-300 transition-colors"><X className="w-9 h-9" /></button>
-             </div>
-             
-             <div className="flex bg-slate-100 p-1.5 m-8 rounded-2xl border border-slate-200">
-                <button onClick={() => setSyncCenterTab('data')} className={`flex-1 py-4 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all ${syncCenterTab === 'data' ? 'bg-white text-emerald-600 shadow-md' : 'text-slate-400'}`}>Data Partition</button>
-                <button onClick={() => setSyncCenterTab('code')} className={`flex-1 py-4 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all ${syncCenterTab === 'code' ? 'bg-white text-slate-900 shadow-md' : 'text-slate-400'}`}>System Assets</button>
-             </div>
-
-             <div className="p-12 overflow-y-auto flex-1">
-                {syncCenterTab === 'data' ? (
-                  <div className="space-y-6">
-                    <div className="p-10 border-2 border-emerald-100 bg-emerald-50/20 rounded-[3rem] space-y-6 text-center">
-                       <div className="w-16 h-16 bg-emerald-600 text-white rounded-full flex items-center justify-center mx-auto shadow-xl"><ShieldCheck className="w-8 h-8" /></div>
-                       <div>
-                          <h3 className="text-xl font-black text-slate-900 uppercase">Registry Secure</h3>
-                          <p className="text-xs text-slate-600 font-medium mt-2">All guest identity dossiers and financial ledgers are currently mirrored to your private cloud node.</p>
-                       </div>
-                       <button onClick={handleManualSync} disabled={isSyncing} className="w-full py-5 bg-emerald-600 text-white rounded-[2rem] font-black text-[10px] uppercase tracking-widest shadow-xl shadow-emerald-100 flex items-center justify-center gap-3 active:scale-95 transition-all">
-                          {isSyncing ? <Loader2 className="w-5 h-5 animate-spin" /> : <RefreshCw className="w-5 h-5" />} Initiate Master Sync
-                       </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-6">
-                    <div className="bg-slate-900 p-10 rounded-[3rem] text-white">
-                       <h3 className="text-[10px] font-black uppercase text-emerald-400 mb-6 tracking-widest">Master Production Environment</h3>
-                       <div className="bg-black/40 p-8 rounded-[2rem] font-mono text-xs text-emerald-400 space-y-3 shadow-inner">
-                          <p className="opacity-40"># Syncing UI components...</p>
-                          <p>git add .</p>
-                          <p>git commit -m "Optimize dashboard UX"</p>
-                          <p>git push origin master</p>
-                       </div>
-                    </div>
-                  </div>
-                )}
-             </div>
-          </div>
-        </div>
-      )}
-
       {isSidebarOpen && <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-40 md:hidden" onClick={() => setIsSidebarOpen(false)} />}
       <aside className={`fixed inset-y-0 left-0 w-72 bg-white border-r border-slate-100 z-50 transition-transform duration-300 md:static md:translate-x-0 ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="h-full flex flex-col p-6">
@@ -346,17 +224,10 @@ const App: React.FC = () => {
             <div className="pt-6 mt-6 border-t border-slate-50">
               <SidebarItem icon={Briefcase} label="Staff Portal" active={currentView === View.STAFF_PORTAL} onClick={() => { setCurrentView(View.STAFF_PORTAL); setIsSidebarOpen(false); }} />
             </div>
-            {currentUser?.email.toLowerCase() === 'admin@hostflow.com' && (
-              <div className="pt-4">
-                <button onClick={() => setIsAdminView(true)} className="w-full flex items-center gap-4 px-4 py-3 bg-rose-50 text-rose-600 rounded-xl font-black text-sm uppercase tracking-widest hover:bg-rose-100 transition-all">
-                  <ShieldAlert className="w-5 h-5" /> Master Control
-                </button>
-              </div>
-            )}
           </nav>
 
           <div className="mt-auto pt-6 border-t border-slate-50">
-            <button onClick={handleLogout} className="w-full flex items-center gap-4 px-4 py-3 text-slate-400 hover:text-rose-600 transition-colors"><LogOut className="w-5 h-5" /><span className="font-black text-sm uppercase tracking-tight">Sign Out</span></button>
+            <button onClick={handleLogout} className="w-full flex items-center gap-4 px-4 py-3 text-slate-400 hover:text-rose-600 transition-colors"><LogOut className="w-5 h-5" /><span className="font-black text-sm uppercase tracking-tight">Log Out</span></button>
           </div>
         </div>
       </aside>
@@ -365,31 +236,22 @@ const App: React.FC = () => {
         <header className="h-24 bg-white/80 backdrop-blur-md border-b border-slate-100 px-6 md:px-12 flex items-center justify-between sticky top-0 z-30">
           <div className="flex items-center gap-4">
             <button className="md:hidden p-3 bg-slate-50 rounded-xl text-slate-500" onClick={() => setIsSidebarOpen(true)}><Menu className="w-6 h-6" /></button>
-            <div className="hidden sm:flex items-center bg-slate-50 border border-slate-100 rounded-2xl px-5 py-3 w-80 shadow-inner"><Search className="w-4 h-4 text-slate-400 mr-3" /><input type="text" placeholder="Global search..." className="bg-transparent text-xs font-bold uppercase outline-none w-full" /></div>
+            <div className="hidden sm:flex items-center bg-slate-50 border border-slate-100 rounded-2xl px-5 py-3 w-80 shadow-inner"><Search className="w-4 h-4 text-slate-400 mr-3" /><input type="text" placeholder="Search..." className="bg-transparent text-xs font-bold uppercase outline-none w-full" /></div>
           </div>
           
-          <button 
-            onClick={() => setIsSyncCenterOpen(true)} 
-            className={`flex items-center gap-4 px-6 py-3 rounded-2xl border transition-all group ${
-              isSyncing ? 'bg-amber-50 border-amber-100' : 'bg-emerald-50 border-emerald-100 hover:bg-emerald-100'
-            }`}
-          >
-             <div className="relative">
-                {isSyncing ? (
-                  <RefreshCw className="w-5 h-5 text-amber-500 animate-spin" />
-                ) : (
-                  <div className="bg-emerald-500 p-1.5 rounded-lg shadow-lg shadow-emerald-200 animate-pulse">
-                    <CheckCircle2 className="w-4 h-4 text-white" />
-                  </div>
-                )}
-             </div>
-             <div className="text-left hidden sm:block">
-                <span className="text-[10px] font-black text-slate-900 uppercase tracking-widest block leading-none mb-1">Vault Status</span>
-                <span className={`text-[9px] font-black uppercase tracking-widest ${isSyncing ? 'text-amber-600' : 'text-emerald-600'}`}>
-                  {isSyncing ? 'Syncing...' : 'Encrypted & Online'}
-                </span>
-             </div>
-          </button>
+          <div className="flex items-center gap-6">
+            <div className="flex items-center gap-3 px-4 py-2 bg-slate-50 rounded-2xl border border-slate-100">
+               <div className="w-8 h-8 rounded-xl bg-indigo-500 flex items-center justify-center text-white font-black text-xs uppercase">{currentUser.name.charAt(0)}</div>
+               <div className="hidden sm:block">
+                  <p className="text-[10px] font-black leading-none mb-1">{currentUser.name}</p>
+                  <p className="text-[8px] text-slate-400 font-bold uppercase tracking-widest leading-none">Account Profile</p>
+               </div>
+            </div>
+            <button className="p-3 bg-slate-50 rounded-2xl text-slate-400 relative">
+               <Bell className="w-5 h-5" />
+               <span className="absolute top-3 right-3 w-2 h-2 bg-rose-500 rounded-full border-2 border-white"></span>
+            </button>
+          </div>
         </header>
         <div className="p-6 md:p-12 max-w-7xl mx-auto w-full">{renderView()}</div>
       </main>
