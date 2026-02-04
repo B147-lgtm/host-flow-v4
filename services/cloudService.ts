@@ -1,39 +1,14 @@
 
 /**
- * HostFlow Universal Cloud Sync Service - v19 Master Protocol
+ * HostFlow Cloud Engine - Simplified Sync Protocol
  * 
- * Optimized for Administrative Oversight and Multi-Tenant Management.
+ * Manages standard user accounts and cross-device data persistence.
  */
 
-const BUCKET_ID = "hf_v19_master_vault_stable"; 
-const MASTER_INDEX_KEY = "hf_v19_master_index";
-const LOCAL_DISCOVERY_KEY = "hf_v19_discovery_ledger";
+const BUCKET_ID = "hf_v22_standard_prod"; 
+const USERS_INDEX = "accounts_index";
 
-export const getCloudKey = (email: string, password: string): string => {
-  const cleanEmail = email.trim().toLowerCase();
-  const seed = `${cleanEmail}:${password.trim()}!hostflow_v19_salt`;
-  
-  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
-  for (let i = 0, ch; i < seed.length; i++) {
-    ch = seed.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  
-  const hex = (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
-  return `vlt_${hex}`;
-};
-
-const getDiscoveryKey = (email: string): string => {
-  const cleanEmail = email.trim().toLowerCase();
-  let hash = 5381;
-  for (let i = 0; i < cleanEmail.length; i++) {
-    hash = (hash * 33) ^ cleanEmail.charCodeAt(i);
-  }
-  return `reg_${(hash >>> 0).toString(16)}`;
-};
+const getStorageKey = (email: string) => `data_${email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
 
 async function secureFetch(url: string, options: any, retries = 2): Promise<Response> {
   try {
@@ -59,107 +34,91 @@ async function secureFetch(url: string, options: any, retries = 2): Promise<Resp
 }
 
 export const cloudSync = {
-  async checkEmailExists(email: string): Promise<boolean> {
-    const cleanEmail = email.trim().toLowerCase();
+  async login(email: string, password: string): Promise<any | null> {
     try {
-      const key = getDiscoveryKey(email);
-      const response = await secureFetch(`https://kvdb.io/${BUCKET_ID}/${key}`, { method: 'GET' });
-      return response.ok;
-    } catch (e) {
-      return false;
-    }
-  },
-
-  async push(email: string, password: string, data: any): Promise<boolean> {
-    if (!data.currentUser) return false;
-    const vaultKey = getCloudKey(email, password);
-    const payload = { ...data, lastSyncedAt: Date.now(), syncVersion: '19.0' };
-
-    try {
-      // 1. Push to User Vault
-      await secureFetch(`https://kvdb.io/${BUCKET_ID}/${vaultKey}`, {
-        method: 'PUT',
-        body: JSON.stringify(payload)
-      });
-
-      // 2. Register in Master Index for Admin
-      const indexRes = await secureFetch(`https://kvdb.io/${BUCKET_ID}/${MASTER_INDEX_KEY}`, { method: 'GET' });
-      let index = indexRes.ok ? await indexRes.json() : [];
-      if (!index.some((u: any) => u.email === email)) {
-        index.push({ email, vaultKey, registeredAt: Date.now() });
-        await secureFetch(`https://kvdb.io/${BUCKET_ID}/${MASTER_INDEX_KEY}`, {
-          method: 'PUT',
-          body: JSON.stringify(index)
-        });
+      const indexRes = await secureFetch(`https://kvdb.io/${BUCKET_ID}/${USERS_INDEX}`, { method: 'GET' });
+      if (!indexRes.ok) return null;
+      
+      const accounts = await indexRes.json();
+      const account = accounts.find((a: any) => a.email.toLowerCase() === email.toLowerCase());
+      
+      if (account && account.password === password) {
+        const dataRes = await secureFetch(`https://kvdb.io/${BUCKET_ID}/${getStorageKey(email)}`, { method: 'GET' });
+        return dataRes.ok ? await dataRes.json() : null;
       }
-
-      return true;
-    } catch (e) {
-      return true; 
-    }
-  },
-
-  async registerEmail(email: string): Promise<boolean> {
-    const key = getDiscoveryKey(email);
-    try {
-      await secureFetch(`https://kvdb.io/${BUCKET_ID}/${key}`, {
-        method: 'PUT',
-        body: JSON.stringify({ r: true, ts: Date.now() })
-      });
-      return true;
-    } catch (e) {
-      return true;
-    }
-  },
-
-  async pull(email: string, password: string): Promise<any | null> {
-    const key = getCloudKey(email, password);
-    try {
-      const response = await secureFetch(`https://kvdb.io/${BUCKET_ID}/${key}`, { method: 'GET' });
-      if (response.status === 404) return null;
-      return await response.json();
+      return null;
     } catch (e) {
       return null;
     }
   },
 
-  // Admin Level Methods
-  async adminGetAllUsers(): Promise<any[]> {
+  async createAccount(email: string, password: string, initialData: any): Promise<boolean> {
     try {
-      const response = await secureFetch(`https://kvdb.io/${BUCKET_ID}/${MASTER_INDEX_KEY}`, { method: 'GET' });
-      return response.ok ? await response.json() : [];
+      const indexRes = await secureFetch(`https://kvdb.io/${BUCKET_ID}/${USERS_INDEX}`, { method: 'GET' });
+      let accounts = indexRes.ok ? await indexRes.json() : [];
+      
+      if (accounts.some((a: any) => a.email.toLowerCase() === email.toLowerCase())) {
+        return false;
+      }
+
+      accounts.push({ email: email.toLowerCase(), password, createdAt: Date.now() });
+      
+      await secureFetch(`https://kvdb.io/${BUCKET_ID}/${USERS_INDEX}`, {
+        method: 'PUT',
+        body: JSON.stringify(accounts)
+      });
+
+      await this.saveData(email, initialData);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  },
+
+  async saveData(email: string, data: any): Promise<void> {
+    try {
+      await secureFetch(`https://kvdb.io/${BUCKET_ID}/${getStorageKey(email)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ ...data, lastSynced: Date.now() })
+      });
+    } catch (e) {
+      console.warn("Sync deferred");
+    }
+  },
+
+  // Added administrative methods to resolve missing property errors in MasterAdmin.tsx
+  async adminListAccounts(): Promise<any[]> {
+    try {
+      const indexRes = await secureFetch(`https://kvdb.io/${BUCKET_ID}/${USERS_INDEX}`, { method: 'GET' });
+      return indexRes.ok ? await indexRes.json() : [];
     } catch (e) {
       return [];
     }
   },
 
-  async adminGetVault(vaultKey: string): Promise<any | null> {
+  async adminGetUserData(email: string): Promise<any | null> {
     try {
-      const response = await secureFetch(`https://kvdb.io/${BUCKET_ID}/${vaultKey}`, { method: 'GET' });
-      return response.ok ? await response.json() : null;
+      const dataRes = await secureFetch(`https://kvdb.io/${BUCKET_ID}/${getStorageKey(email)}`, { method: 'GET' });
+      return dataRes.ok ? await dataRes.json() : null;
     } catch (e) {
       return null;
     }
   },
 
-  async adminDeleteUser(email: string, vaultKey: string): Promise<boolean> {
+  async adminDeleteAccount(email: string): Promise<void> {
     try {
-      const regKey = getDiscoveryKey(email);
-      await secureFetch(`https://kvdb.io/${BUCKET_ID}/${regKey}`, { method: 'DELETE' });
-      await secureFetch(`https://kvdb.io/${BUCKET_ID}/${vaultKey}`, { method: 'DELETE' });
+      const indexRes = await secureFetch(`https://kvdb.io/${BUCKET_ID}/${USERS_INDEX}`, { method: 'GET' });
+      if (!indexRes.ok) return;
       
-      const indexRes = await secureFetch(`https://kvdb.io/${BUCKET_ID}/${MASTER_INDEX_KEY}`, { method: 'GET' });
-      if (indexRes.ok) {
-        const index = await indexRes.json();
-        const newIndex = index.filter((u: any) => u.email !== email);
-        await secureFetch(`https://kvdb.io/${BUCKET_ID}/${MASTER_INDEX_KEY}`, {
-          method: 'PUT',
-          body: JSON.stringify(newIndex)
-        });
-      }
-      return true;
+      let accounts = await indexRes.json();
+      accounts = accounts.filter((a: any) => a.email.toLowerCase() !== email.toLowerCase());
+      
+      await secureFetch(`https://kvdb.io/${BUCKET_ID}/${USERS_INDEX}`, {
+        method: 'PUT',
+        body: JSON.stringify(accounts)
+      });
     } catch (e) {
-      return false;
+      console.warn("Delete failed");
     }
   }
 };
